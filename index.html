@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sentry Mini – Web Vulnerability Scanner</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@500;700;800&family=IBM+Plex+Sans:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#eef2f1;--panel:#fff;--ink:#14211f;--mute:#5d6c69;--line:#d3dcda;--brand:#0b6e63;
+--high:#b3261e;--medium:#b86e00;--low:#2a62a8;--info:#6b7775;--radius:6px}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1716;--panel:#16211f;--ink:#e6efed;--mute:#93a5a1;--line:#2a3a37;--brand:#3fc2b0;
+--high:#ff7b72;--medium:#f0b04a;--low:#79aef0;--info:#8da09c}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 'IBM Plex Sans',system-ui,sans-serif}
+main{max-width:860px;margin:0 auto;padding:40px 20px 80px}
+h1{font:800 clamp(2rem,6vw,3.2rem)/1.05 'Bricolage Grotesque',sans-serif;margin:0 0 10px;letter-spacing:-.02em}
+h2{font:700 1.25rem 'Bricolage Grotesque',sans-serif;margin:0 0 12px}
+.lead{color:var(--mute);max-width:56ch;margin:0 0 28px}
+form{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:18px}
+.row{display:flex;gap:10px;flex-wrap:wrap}
+input[type=text]{flex:1 1 260px;padding:12px 14px;font:inherit;border:1px solid var(--line);border-radius:var(--radius);background:var(--bg);color:var(--ink)}
+button{padding:12px 22px;font:600 1rem 'Bricolage Grotesque',sans-serif;background:var(--brand);color:#fff;border:0;border-radius:var(--radius);cursor:pointer}
+@media (prefers-color-scheme:dark){button{color:#08201c}}
+button:disabled{opacity:.6;cursor:wait}
+:focus-visible{outline:3px solid var(--brand);outline-offset:2px}
+label.c{display:flex;gap:10px;margin-top:14px;font-size:.9rem;color:var(--mute);align-items:flex-start}
+#err{color:var(--high);margin:14px 0 0;font-weight:500}
+#out{margin-top:36px}
+.summary{display:grid;grid-template-columns:auto 1fr;gap:24px;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:22px}
+.score{width:110px;height:110px;border-radius:50%;display:grid;place-items:center;font:800 2.4rem 'Bricolage Grotesque';border:8px solid var(--c);color:var(--c)}
+.meta{color:var(--mute);font-size:.9rem;word-break:break-all}
+.chips{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.chip{font-weight:500;font-size:.85rem;padding:3px 10px;border-radius:99px;border:1px solid var(--c);color:var(--c)}
+.f{background:var(--panel);border:1px solid var(--line);border-left:5px solid var(--c);border-radius:var(--radius);padding:14px 16px;margin-top:10px}
+.f b{display:block}.f small{color:var(--mute)}
+.f p{margin:6px 0 0}.fix{color:var(--mute);font-size:.92rem}
+.sev{font-size:.78rem;font-weight:600;color:var(--c);margin-right:8px;text-transform:uppercase;letter-spacing:.04em}
+.high{--c:var(--high)}.medium{--c:var(--medium)}.low{--c:var(--low)}.info{--c:var(--info)}
+.ports{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px;margin-top:10px}
+.p{padding:8px 10px;border:1px solid var(--line);border-radius:var(--radius);font-size:.88rem;background:var(--panel)}
+.p.open{border-color:var(--medium);font-weight:500}.p span{color:var(--mute)}
+section{margin-top:30px}
+.actions{margin-top:20px;display:flex;gap:10px}
+.actions button{background:transparent;color:var(--ink);border:1px solid var(--line)}
+footer{margin-top:50px;color:var(--mute);font-size:.85rem}
+@media print{form,.actions,footer{display:none}body{background:#fff;color:#000}}
+@media (max-width:520px){.summary{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<main>
+<h1>Scan a site for<br>common weaknesses</h1>
+<p class="lead">Checks security headers, TLS, cookies, exposed files, outdated software versions and 17 common ports, then builds a report you can save.</p>
+
+<form id="f">
+  <div class="row">
+    <input type="text" id="t" placeholder="example.com" aria-label="Target website" required autocomplete="off">
+    <button id="go">Run scan</button>
+  </div>
+  <label class="c"><input type="checkbox" id="ok"> I own this target or have written permission to test it. Scanning systems without permission may be illegal.</label>
+  <p id="err" role="alert" hidden></p>
+</form>
+
+<div id="out" hidden></div>
+<footer>Educational tool. Version checks use a simplified baseline, not a full CVE database. Results can include false positives and are not a replacement for a professional penetration test.</footer>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let last = null;
+
+$('f').addEventListener('submit', async e => {
+  e.preventDefault();
+  $('err').hidden = true;
+  const btn = $('go'); btn.disabled = true; btn.textContent = 'Scanning…';
+  try {
+    const r = await fetch('/api/scan', { method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify({ target: $('t').value, consent: $('ok').checked }) });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || 'Scan failed.');
+    last = d; render(d);
+  } catch (x) { $('err').textContent = x.message; $('err').hidden = false; }
+  btn.disabled = false; btn.textContent = 'Run scan';
+});
+
+function render(d){
+  const col = d.score >= 80 ? 'low' : d.score >= 50 ? 'medium' : 'high';
+  const open = d.ports.filter(p => p.open);
+  $('out').hidden = false;
+  $('out').innerHTML = `
+  <div class="summary">
+    <div class="score ${col}">${d.score}</div>
+    <div>
+      <h2>${esc(d.host)}</h2>
+      <div class="meta">${esc(d.target)} · ${esc(d.ip)} · HTTP ${d.status ?? 'n/a'} · ${new Date(d.scannedAt).toLocaleString()}</div>
+      <div class="chips">${['high','medium','low','info'].map(k=>`<span class="chip ${k}">${d.counts[k]} ${k}</span>`).join('')}</div>
+    </div>
+  </div>
+  <section><h2>Findings</h2>
+  ${d.findings.length ? d.findings.map(f=>`<div class="f ${f.severity}"><b><span class="sev">${f.severity}</span>${esc(f.title)}</b><small>${esc(f.category)}</small><p>${esc(f.detail)}</p>${f.fix?`<p class="fix">Fix: ${esc(f.fix)}</p>`:''}</div>`).join('') : '<p>No issues found by these checks.</p>'}
+  </section>
+  <section><h2>Port scan (${open.length} open of ${d.ports.length})</h2>
+  <div class="ports">${d.ports.map(p=>`<div class="p ${p.open?'open':''}">${p.port} <span>${esc(p.service)}</span><br>${p.open?'open':'closed / filtered'}</div>`).join('')}</div></section>
+  ${d.tls ? `<section><h2>TLS certificate</h2><p>${esc(d.tls.protocol)} · issued by ${esc(d.tls.issuer||'unknown')} · expires ${esc(d.tls.validTo)}</p></section>`:''}
+  <div class="actions"><button type="button" onclick="window.print()">Print / save PDF</button><button type="button" onclick="dl()">Download JSON</button></div>`;
+  $('out').scrollIntoView({behavior:'smooth'});
+}
+function dl(){
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(last,null,2)],{type:'application/json'}));
+  a.download = `scan-${last.host}.json`; a.click();
+}
+</script>
+</body>
+</html>

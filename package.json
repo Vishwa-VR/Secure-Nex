@@ -1,0 +1,7 @@
+{
+  "name": "vulnscan-mini",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Educational web vulnerability scanner (headers, TLS, cookies, tech versions, common ports)",
+  "engines": { "node": ">=18" }
+}
